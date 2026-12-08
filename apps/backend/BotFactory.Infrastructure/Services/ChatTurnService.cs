@@ -512,7 +512,10 @@ public sealed class ChatTurnService : IChatTurnService
                         writtenCalls++;
                         passText.Clear();
                         if (runIt)
-                            calls.AddRange(written.Calls.Select(c => new GeminiFunctionCall(c.Name, c.Args)));
+                            calls.AddRange(written.Calls.Select(c => new GeminiFunctionCall(
+                                c.Name,
+                                c.Args,
+                                ThoughtSignature: GeminiFunctionCall.SkipValidationSignature)));
 
                         _logger.LogWarning(
                             "Gemini wrote a tool call as text for conversation {ConversationId} ({Outcome}): {Text}",
@@ -669,11 +672,20 @@ public sealed class ChatTurnService : IChatTurnService
                     if (!outcome.KbWithoutResults)
                         allKbEmpty = false;
 
-                    modelParts.Add(new { functionCall = new { name = call.Name, args = call.Args } });
+                    // The call goes back as Gemini sent it: with its id and, on the part, its
+                    // thoughtSignature (Gemini 3+ rejects the next call of the turn without it).
+                    // The response repeats the id. Null values are not sent, so a call without
+                    // them looks exactly as before.
+                    modelParts.Add(new
+                    {
+                        functionCall = new { id = call.Id, name = call.Name, args = call.Args },
+                        thoughtSignature = call.ThoughtSignature,
+                    });
                     userParts.Add(new
                     {
                         functionResponse = new
                         {
+                            id = call.Id,
                             name = call.Name,
                             // The requested args ride alongside the result so the
                             // model grounds its answer on what was actually asked

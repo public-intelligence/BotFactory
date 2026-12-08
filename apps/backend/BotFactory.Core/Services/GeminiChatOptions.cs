@@ -6,7 +6,7 @@ namespace BotFactory.Core.Services;
 /// </summary>
 public class GeminiChatOptions
 {
-    public string ChatModel { get; set; } = "gemini-2.5-flash";
+    public string ChatModel { get; set; } = "gemini-3.5-flash-lite";
 
     /// <summary>
     /// Limit for one Gemini call, from the request until the last streamed chunk.
@@ -66,10 +66,20 @@ public class GeminiChatOptions
     public int MaxOutputTokens { get; set; } = 512;
 
     /// <summary>
-    /// gemini-2.5-flash "thinking" budget in tokens. 0 disables thinking (lowest
-    /// latency, recommended for voice); -1 lets the model decide dynamically.
-    /// Caution: with thinking enabled, <see cref="MaxOutputTokens"/> must also
-    /// cover thinking tokens or the model can return empty text.
+    /// Gemini 3+ reasoning level: <c>minimal</c>, <c>low</c>, <c>medium</c> or <c>high</c>
+    /// (which ones a model accepts varies: 3.8-flash has no <c>minimal</c>). <c>minimal</c>
+    /// keeps thinking off in practice (measured on gemini-3.5-flash-lite: 0 thought tokens),
+    /// the lowest latency for voice. Empty sends no level. Gemini 3 answers 400 to
+    /// <c>thinkingBudget: 0</c>, and to a request that carries both settings, so only one
+    /// of this and <see cref="ThinkingBudget"/> is ever sent, this one first.
+    /// Caution: above <c>minimal</c>, <see cref="MaxOutputTokens"/> also has to cover the
+    /// thought tokens or the answer can come back cut or empty.
     /// </summary>
-    public int ThinkingBudget { get; set; }
+    public string? ThinkingLevel { get; set; } = "minimal";
+
+    /// <summary>
+    /// Legacy thinking budget in tokens, for Gemini 2.5 models only (0 = off). Sent only
+    /// when <see cref="ThinkingLevel"/> is empty; null sends neither.
+    /// </summary>
+    public int? ThinkingBudget { get; set; }
 }

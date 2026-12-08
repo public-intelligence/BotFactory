@@ -767,6 +767,86 @@ public class LiveKitChatTurnTests
     }
 
     [Fact]
+    public async Task ChatTurn_Gemini3Call_NextRequestEchoesThoughtSignatureAndId()
+    {
+        // Since 1 Dec 2026 Google serves gemini-2.5-flash with gemini-3.5-flash-lite, which
+        // rejects the second call of a tool turn with 400 «Function call is missing a
+        // thought_signature» unless the call goes back with its signature, and answers
+        // empty unless the response carries the call's id.
+        var handler = new ScriptedGeminiHandler();
+        handler.Enqueue(
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"call-1\",\"name\":\"kb_search\",\"args\":{\"query\":\"pasaporte\"}},\"thoughtSignature\":\"SIG-A\"}]},\"finishReason\":\"STOP\"}]}\n\n");
+        handler.Enqueue(TextStream("Para el pasaporte necesita su cédula."));
+
+        var (app, convId) = await AppWithConversationAsync(handler);
+        using var _ = app;
+        var sse = await PostTurnAsync(app, convId, "¿Cómo saco el pasaporte?");
+
+        Assert.Contains("Para el pasaporte necesita su cédula.", sse, StringComparison.Ordinal);
+        Assert.Equal(2, handler.RequestBodies.Count);
+        var parts = ToolPartsOf(handler.RequestBodies[1]);
+        Assert.Equal(2, parts.Count);
+
+        var (callPart, callRole) = parts[0];
+        Assert.Equal("model", callRole);
+        Assert.Equal("SIG-A", callPart.GetProperty("thoughtSignature").GetString());
+        Assert.Equal("call-1", callPart.GetProperty("functionCall").GetProperty("id").GetString());
+        Assert.Equal("kb_search", callPart.GetProperty("functionCall").GetProperty("name").GetString());
+
+        var (responsePart, responseRole) = parts[1];
+        Assert.Equal("user", responseRole);
+        Assert.Equal("call-1", responsePart.GetProperty("functionResponse").GetProperty("id").GetString());
+        Assert.Equal("kb_search", responsePart.GetProperty("functionResponse").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task ChatTurn_Gemini3ParallelCalls_EchoTheFirstSignature_AndEveryId_InOrder()
+    {
+        // Parallel calls: only the first is signed. Calls go back together, then the
+        // responses together (interleaving them is a 400).
+        var handler = new ScriptedGeminiHandler();
+        handler.Enqueue(
+            "data: {\"candidates\":[{\"content\":{\"parts\":["
+            + "{\"functionCall\":{\"id\":\"c1\",\"name\":\"kb_search\",\"args\":{\"query\":\"a\"}},\"thoughtSignature\":\"SIG-A\"},"
+            + "{\"functionCall\":{\"id\":\"c2\",\"name\":\"kb_search\",\"args\":{\"query\":\"b\"}}}"
+            + "]},\"finishReason\":\"STOP\"}]}\n\n");
+        handler.Enqueue(TextStream("Dos respuestas."));
+
+        var (app, convId) = await AppWithConversationAsync(handler);
+        using var _ = app;
+        await PostTurnAsync(app, convId, "Dos preguntas");
+
+        var parts = ToolPartsOf(handler.RequestBodies[1]);
+        Assert.Equal(new[] { "model", "model", "user", "user" }, parts.Select(p => p.Role).ToArray());
+        Assert.Equal("SIG-A", parts[0].Part.GetProperty("thoughtSignature").GetString());
+        Assert.False(parts[1].Part.TryGetProperty("thoughtSignature", out var _sig));
+        Assert.Equal("c1", parts[0].Part.GetProperty("functionCall").GetProperty("id").GetString());
+        Assert.Equal("c2", parts[1].Part.GetProperty("functionCall").GetProperty("id").GetString());
+        Assert.Equal("c1", parts[2].Part.GetProperty("functionResponse").GetProperty("id").GetString());
+        Assert.Equal("c2", parts[3].Part.GetProperty("functionResponse").GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task ChatTurn_CallWithoutIdOrSignature_GoesBackAsBefore()
+    {
+        // A model that neither signs nor numbers its calls (Gemini 2.5) gets exactly the
+        // request it got before: no thoughtSignature, no id.
+        var handler = new ScriptedGeminiHandler();
+        handler.Enqueue(CallsStream("kb_search"));
+        handler.Enqueue(TextStream("Listo."));
+
+        var (app, convId) = await AppWithConversationAsync(handler);
+        using var _ = app;
+        await PostTurnAsync(app, convId, "Hola");
+
+        var parts = ToolPartsOf(handler.RequestBodies[1]);
+        Assert.Equal(2, parts.Count);
+        Assert.False(parts[0].Part.TryGetProperty("thoughtSignature", out var _sig));
+        Assert.False(parts[0].Part.GetProperty("functionCall").TryGetProperty("id", out var _id));
+        Assert.False(parts[1].Part.GetProperty("functionResponse").TryGetProperty("id", out var _responseId));
+    }
+
+    [Fact]
     public async Task ChatTurn_ToolCapReached_AnswersWithWhatWasGathered_InsteadOfFallback()
     {
         var handler = new ScriptedGeminiHandler();
@@ -1193,6 +1273,9 @@ public class LiveKitChatTurnTests
         var second = Unescaped(handler.RequestBodies[1]);
         Assert.Contains("\"functionCall\":{\"name\":\"kb_search\"", second, StringComparison.Ordinal);
         Assert.Contains("hospital publico Santiago", second, StringComparison.Ordinal);
+        // Gemini 3+ did not sign a call it wrote as text: the documented dummy signature skips the check.
+        var writtenCall = Assert.Single(ToolPartsOf(handler.RequestBodies[1]).Where(p => p.Role == "model")).Part;
+        Assert.Equal(GeminiFunctionCall.SkipValidationSignature, writtenCall.GetProperty("thoughtSignature").GetString());
         Assert.Contains("\"functionResponse\"", second, StringComparison.Ordinal);
 
         Assert.DoesNotContain("default_api", sse, StringComparison.Ordinal);
@@ -1260,6 +1343,27 @@ public class LiveKitChatTurnTests
         var noAnswer = Assert.Single(await TelemetryOfAsync(app, convId, "llm_no_answer"));
         Assert.Contains("finishReason=STOP", noAnswer.Summary!, StringComparison.Ordinal);
         Assert.DoesNotContain("se repite", noAnswer.Summary!, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The functionCall and functionResponse parts of a Gemini request, in order, each with
+    /// the role of the content it belongs to.
+    /// </summary>
+    private static List<(JsonElement Part, string Role)> ToolPartsOf(string requestBody)
+    {
+        using var doc = JsonDocument.Parse(requestBody);
+        var found = new List<(JsonElement, string)>();
+        foreach (var content in doc.RootElement.GetProperty("contents").EnumerateArray())
+        {
+            var role = content.GetProperty("role").GetString()!;
+            foreach (var part in content.GetProperty("parts").EnumerateArray())
+            {
+                if (part.TryGetProperty("functionCall", out _) || part.TryGetProperty("functionResponse", out _))
+                    found.Add((part.Clone(), role));
+            }
+        }
+
+        return found;
     }
 
     /// <summary>The request JSON with non-ASCII characters unescaped ("l\u00EDmite" → "límite").</summary>
