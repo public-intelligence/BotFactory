@@ -15,7 +15,26 @@ public abstract record GeminiStreamEvent;
 
 public sealed record GeminiTextDelta(string Text) : GeminiStreamEvent;
 
-public sealed record GeminiFunctionCall(string Name, JsonElement Args) : GeminiStreamEvent;
+/// <summary>
+/// A tool call requested by the model. Gemini 3+ attaches two things that must go back
+/// unchanged in the next request of the same turn: <paramref name="ThoughtSignature"/>, an
+/// opaque string on the part (sibling of <c>functionCall</c>; without it Gemini rejects the
+/// call with 400 «missing a thought_signature»), and <paramref name="Id"/>, which the
+/// matching <c>functionResponse</c> must repeat (without it the model tends to answer
+/// empty). Both are null for calls the model did not sign or number; null is not sent.
+/// </summary>
+public sealed record GeminiFunctionCall(
+    string Name,
+    JsonElement Args,
+    string? Id = null,
+    string? ThoughtSignature = null) : GeminiStreamEvent
+{
+    /// <summary>
+    /// Signature Gemini documents for calls it did not emit as a functionCall part: here,
+    /// calls the model wrote as text and Bot Factory runs for it. Skips the validation.
+    /// </summary>
+    public const string SkipValidationSignature = "skip_thought_signature_validator";
+}
 
 /// <summary>
 /// Token counts from Gemini's <c>usageMetadata</c> for one generateContent call.
@@ -369,14 +388,14 @@ public class GeminiChatService
         {
             ["systemInstruction"] = new { parts = new[] { new { text = systemInstruction } } },
             ["contents"] = contents.ToArray(),
-            // Bound answer length (voice replies must stay short), lower the
-            // default ~1.0 temperature to reduce topic drift, and disable
-            // gemini-2.5-flash "thinking" by default for lower voice latency.
+            // Bound answer length (voice replies must stay short) and keep thinking
+            // at its minimum by default for lower voice latency. Gemini 3.5-flash-lite
+            // ignores temperature but accepts it.
             ["generationConfig"] = new
             {
                 temperature = temperature ?? _options.Value.Temperature,
                 maxOutputTokens = _options.Value.MaxOutputTokens,
-                thinkingConfig = new { thinkingBudget = _options.Value.ThinkingBudget },
+                thinkingConfig = ThinkingConfig(),
             },
         };
 
@@ -394,6 +413,19 @@ public class GeminiChatService
         }
 
         return body;
+    }
+
+    /// <summary>
+    /// The level (Gemini 3+) or else the legacy budget (Gemini 2.5), never both: Gemini 3
+    /// rejects the pair, and rejects <c>thinkingBudget: 0</c>, with 400 «invalid argument».
+    /// Null (nothing set) leaves the model's default.
+    /// </summary>
+    private object? ThinkingConfig()
+    {
+        var level = _options.Value.ThinkingLevel?.Trim();
+        if (!string.IsNullOrEmpty(level))
+            return new { thinkingLevel = level };
+        return _options.Value.ThinkingBudget is { } budget ? new { thinkingBudget = budget } : null;
     }
 
     /// <summary>A stored result as JSON when it parses; a trimmed excerpt goes as text.</summary>
@@ -496,7 +528,20 @@ public class GeminiChatService
                     args = emptyArgs.RootElement.Clone();
                 }
 
-                yield return new GeminiFunctionCall(name, args);
+                var id = fc.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+                    ? idEl.GetString()
+                    : null;
+                // Gemini 3+ signs the call on the part itself, next to functionCall.
+                var signature = part.TryGetProperty("thoughtSignature", out var sigEl)
+                                && sigEl.ValueKind == JsonValueKind.String
+                    ? sigEl.GetString()
+                    : null;
+
+                yield return new GeminiFunctionCall(
+                    name,
+                    args,
+                    string.IsNullOrEmpty(id) ? null : id,
+                    string.IsNullOrEmpty(signature) ? null : signature);
             }
 
             if (part.TryGetProperty("text", out var textEl))

@@ -507,6 +507,85 @@ public class GeminiChatServiceTests
         Assert.IsType<GeminiFunctionCall>(list[1]);
     }
 
+    [Theory]
+    [InlineData("minimal", null, "{\"thinkingLevel\":\"minimal\"}")]
+    [InlineData("low", 0, "{\"thinkingLevel\":\"low\"}")]
+    [InlineData("", 0, "{\"thinkingBudget\":0}")]
+    [InlineData(null, null, null)]
+    public async Task StreamAsync_ThinkingConfig_SendsTheLevelOrTheBudget_NeverBoth(
+        string? level, int? budget, string? expected)
+    {
+        // gemini-3.5-flash-lite answers 400 «Request contains an invalid argument» to
+        // thinkingBudget: 0 (measured 8 Dec 2026), and Gemini 3 rejects both together.
+        string? body = null;
+        var handler = new CapturingHandler
+        {
+            Respond = req =>
+            {
+                body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("data: {\"candidates\":[]}\n\n", Encoding.UTF8, "text/event-stream"),
+                };
+            },
+        };
+        var options = new GeminiChatOptions { ThinkingLevel = level, ThinkingBudget = budget };
+        var svc = new GeminiChatService(
+            new HttpClient(handler),
+            new StubAppSettings(),
+            Options.Create(options),
+            NullLogger<GeminiChatService>.Instance,
+            new StubToolRegistry(withTools: false));
+
+        await foreach (var _ in svc.StreamAsync("sys", [], [], "hola")) { }
+
+        using var doc = JsonDocument.Parse(body!);
+        var config = doc.RootElement.GetProperty("generationConfig");
+        if (expected is null)
+            Assert.False(config.TryGetProperty("thinkingConfig", out var _none));
+        else
+            Assert.Equal(expected, config.GetProperty("thinkingConfig").GetRawText());
+    }
+
+    [Fact]
+    public void ParseStreamChunkEvents_Gemini3Call_KeepsItsIdAndThoughtSignature()
+    {
+        // Gemini 3+: the id comes inside functionCall, the signature on the part next to it.
+        var json = """{"candidates":[{"content":{"parts":[{"functionCall":{"id":"call-1","name":"kb_search","args":{"query":"pasaporte"}},"thoughtSignature":"SIG-A"}]}}]}""";
+        using var doc = JsonDocument.Parse(json);
+        var call = Assert.IsType<GeminiFunctionCall>(Assert.Single(GeminiChatService.ParseStreamChunkEvents(doc.RootElement)));
+
+        Assert.Equal("kb_search", call.Name);
+        Assert.Equal("pasaporte", call.Args.GetProperty("query").GetString());
+        Assert.Equal("call-1", call.Id);
+        Assert.Equal("SIG-A", call.ThoughtSignature);
+    }
+
+    [Fact]
+    public void ParseStreamChunkEvents_ParallelCalls_OnlyTheFirstCarriesTheSignature()
+    {
+        var json = """{"candidates":[{"content":{"parts":[{"functionCall":{"id":"c1","name":"kb_search","args":{}},"thoughtSignature":"SIG-A"},{"functionCall":{"id":"c2","name":"kb_search","args":{}}}]}}]}""";
+        using var doc = JsonDocument.Parse(json);
+        var calls = GeminiChatService.ParseStreamChunkEvents(doc.RootElement).OfType<GeminiFunctionCall>().ToList();
+
+        Assert.Equal(2, calls.Count);
+        Assert.Equal(("c1", "SIG-A"), (calls[0].Id, calls[0].ThoughtSignature));
+        Assert.Equal("c2", calls[1].Id);
+        Assert.Null(calls[1].ThoughtSignature);
+    }
+
+    [Fact]
+    public void ParseStreamChunkEvents_CallWithoutIdOrSignature_LeavesBothNull()
+    {
+        // Gemini 2.5 style: nothing to echo, so the request stays as before.
+        var json = """{"candidates":[{"content":{"parts":[{"functionCall":{"name":"kb_search","args":{}}}]}}]}""";
+        using var doc = JsonDocument.Parse(json);
+        var call = Assert.IsType<GeminiFunctionCall>(Assert.Single(GeminiChatService.ParseStreamChunkEvents(doc.RootElement)));
+
+        Assert.Null(call.Id);
+        Assert.Null(call.ThoughtSignature);
+    }
+
     [Fact]
     public void ParseStreamChunkEvents_UsageMetadata_IsReadWithAllFourCounts()
     {

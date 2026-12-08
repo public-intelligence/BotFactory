@@ -80,6 +80,8 @@ services:
       KbScraper__ApiKey: "${KB_SCRAPER_API_KEY}"
       KbScraper__TimeoutSeconds: "45"
       KbScraper__Enabled: "true"
+      # --- Gemini ---
+      Gemini__ChatModel: "${GEMINI_CHAT_MODEL:-gemini-3.5-flash-lite}"
     volumes:
       # File log (single ~25MB window) read back by the "Registros" admin page
       # at /api/logs; a named volume so it survives container recreation.

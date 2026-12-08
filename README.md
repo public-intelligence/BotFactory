@@ -26,7 +26,7 @@ Bot Factory lets many organizations share one platform while each keeps its own 
   - Sources: `.txt` files (up to 5 MB) and web pages, which the kb-scraper renders.
   - Indexing: the content is split into chunks, embedded with Gemini (`gemini-embedding-001`, 1536 dimensions) and searched with SQL Server vector search.
 - **Chat.**
-  - Answers stream over SignalR from a Gemini model (`gemini-2.5-flash` by default).
+  - Answers stream over SignalR from a Gemini model (`gemini-3.5-flash-lite` by default; set `GEMINI_CHAT_MODEL` to change it).
   - The model can call tools: knowledge search and configurable REST tools.
   - An optional required-grounding mode makes the bot consult a source before answering, and checks figures, phone numbers and links against the sources.
 - **Voice.** Calls run on LiveKit. A Python agent handles voice activity detection, end-of-turn detection and ElevenLabs speech-to-text and text-to-speech, and reuses the same chat engine as text.
