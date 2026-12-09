@@ -30,7 +30,7 @@ services:
       - azurite_data:/data
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     ports:
       - "16379:6379"
 
