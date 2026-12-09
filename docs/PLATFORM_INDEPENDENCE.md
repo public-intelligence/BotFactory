@@ -1,36 +1,50 @@
 # Platform Independence and Open Alternatives
 
-This document maps every external or proprietary dependency in **Bot Factory**, its current implementation in the repository, the open-source alternative, and the engineering changes required to operate Bot Factory without proprietary lock-in. It supports DPGA Indicator 4 (Platform Independence).
+This document maps every external or proprietary dependency in **Bot Factory**, its implementation in the repository, the open-source alternative, and how to switch to it. It supports DPGA Indicator 4 (Platform Independence) and the IDB Code for Development requirement that tools can run without components under private or commercial licenses.
 
-Bot Factory's own source code (backend API, Angular frontend, Python voice agent, and Playwright web scraper) is licensed under the **Apache License 2.0**.
+Bot Factory's own source code (backend API, Angular frontend, Python voice agent, and Playwright web scraper) is licensed under the **Apache License 2.0**. **No closed component is mandatory:** every proprietary service is optional and has an open alternative that is selected by configuration, without code changes.
 
 ## 1. Component Inventory
 
-| Component | Open or closed today | Current state (verified in code, `cddeee1`) | Open alternative | Required changes | Status |
-|---|---|---|---|---|---|
-| **Chat LLM** | Closed (Google Gemini) | `GeminiChatService.cs` calls Gemini directly; `ProviderType` only includes `Gemini` and `ElevenLabs`; `ChatTurnService.cs` uses Gemini-specific types | Any OpenAI-compatible `/v1/chat/completions` endpoint (e.g., **Apertus** via Public AI Inference Utility, self-hosted **vLLM**, or **Ollama**) | Introduce `ILlmChatService` and provider-neutral message/tool/stream models; implement `OpenAiCompatibleChatService`; add base URL and model name to `AppSetting` | **Planned (Decided: D3)** — implementation not started |
-| **Embeddings** | Closed (Google Gemini) | `GeminiEmbeddingService.cs` (`gemini-embedding-001`), stored as `vector(1536)` | Any OpenAI-compatible `/v1/embeddings` endpoint serving an open-weight embedding model | Implement `OpenAiCompatibleEmbeddingService`; add provider setting; handle vector dimension migration and knowledge-base reindexing when switching models | **Planned** — implementation not started |
-| **Database & Vector Search** | Closed (SQL Server 2025) | EF Core SQL Server, `SqlVector<float>` / `vector(1536)`, `VECTOR_DISTANCE('cosine', ...)` | **PostgreSQL + pgvector** (open source, PostgreSQL License) | Add PostgreSQL EF Core provider and migrations, pgvector similarity query implementation, and database provider selection | **Planned (Decided: D2)** — implementation pending |
-| **Background Job Queue** | Open library (Hangfire, LGPL-3.0) on SQL Server storage | `Hangfire.SqlServer` | **Hangfire with PostgreSQL storage** (`Hangfire.PostgreSql`) | Paired with PostgreSQL database support (D2) | **Pending (with D2)** |
-| **Object Storage** | Open client (MIT) + open local/prod emulator (Azurite, MIT) | `IBlobStorageService` implemented by `AzureBlobStorageService`; the documented production stack (`deploy/DEPLOYMENT.md`) deploys **Azurite** (MIT), not Azure cloud | **Azurite** (already deployed in `deploy/`); local filesystem or S3-compatible storage (e.g., MinIO / Garage) as a second backend | Add a second `IBlobStorageService` implementation (filesystem or S3-compatible) so operators do not rely on a storage emulator | **Partly done** (no Azure cloud dependency today; native filesystem/S3 planned) |
-| **Speech-to-Text & Text-to-Speech** | Closed (ElevenLabs) | `apps/agent/src/bot_factory_agent/agent.py` uses `elevenlabs.STT` and `elevenlabs.TTS` | **Optional feature:** text-only assistants (`EnableVoice=false`, `EnableChat=true`) work without any speech provider. For voice, open speech models (e.g., Whisper / faster-whisper for STT, Piper or Kokoro for TTS) via LiveKit plugins are under evaluation | Make `EnableChat=true` easy to run standalone; evaluate and add open STT/TTS LiveKit plugin configuration | **Optional** (text-only works without it; open voice plugins to evaluate) |
-| **Real-Time Voice Transport** | Open (LiveKit, Apache-2.0) | `deploy/` LiveKit server + Redis | N/A — already open source | None | **Done** |
-| **Voice Activity & Turn Detection** | Silero VAD (MIT); LiveKit multilingual turn-detector (separate LiveKit model terms) | `agent.py` uses Silero VAD + `MultilingualModel` from `livekit-plugins-turn-detector` | **Silero VAD** alone (MIT) if strict OSI-only licensing is required | Verify exact license terms of LiveKit turn-detector model and make it optional/configurable so deployments can run Silero VAD only | **To verify** |
-| **Identity Provider** | Open (GOB-ID, Apache-2.0) | `IAuthProvider` interface with `GobIdAuthProvider` (and `FakeAuthProvider` for local dev) | Any standard **OpenID Connect (OIDC)** provider (e.g., Keycloak, Authentik) | Add a generic `OidcAuthProvider` implementing `IAuthProvider` | **Partly done** (abstraction exists; generic OIDC pending) |
-| **Frontend UI Components** | Open source (Apache-2.0), token-gated package | `@public-intelligence/ui-core` (`0.0.16`) is open source at `public-intelligence/UICORE` (Apache-2.0), but currently installed from GitHub Packages requiring `NPM_TOKEN` | Public **npm** registry package or vendored build | Publish `@public-intelligence/ui-core` publicly (with explicit `license` field) so third parties can build the frontend without a GitHub token | **Pending** |
-| **Web Scraping** | Open (Playwright, Apache-2.0) | `apps/kb-scraper/` (.NET 10 + Playwright/Chromium) | N/A — already open source | None | **Done** |
+| Component | Default in the open stack | Optional proprietary alternative | How to switch | Status |
+|---|---|---|---|---|
+| **Chat language model** | Any OpenAI-compatible `/v1/chat/completions` endpoint serving an open-weight model (e.g., **Apertus** via the Public AI Inference Utility, self-hosted **vLLM**, or **Ollama**) | Google Gemini | Per organization, in the admin panel (Settings → Language model): provider, base URL, model name and key. The backend talks to every provider through the provider-neutral `ILlmChatService` interface. | **Done** |
+| **Embeddings** | Any OpenAI-compatible `/v1/embeddings` endpoint serving an open-weight embedding model | Google Gemini (`gemini-embedding-001`) | Per organization (Settings → Embedding model). Changing the model or its dimension triggers a reindex of the organization's knowledge base. | **Done** |
+| **Database & vector search** | **PostgreSQL 17 + pgvector** (PostgreSQL License) | SQL Server 2025 | `Database__Provider=PostgreSql` (default) or `SqlServer`, plus the connection string. Each provider has its own EF Core migrations. | **Done** |
+| **Background job queue** | Hangfire (LGPL-3.0) on PostgreSQL storage (`Hangfire.PostgreSql`) | Hangfire on SQL Server storage | Follows `Database__Provider` | **Done** |
+| **Speech-to-text & text-to-speech** | Any OpenAI-compatible speech server (e.g., self-hosted **faster-whisper** for transcription and **Kokoro** or **Piper** for synthesis, served by Speaches), through the LiveKit OpenAI plugin | ElevenLabs | Per organization (Settings → Voice): provider, base URL, model and voice. Text-only assistants (`EnableVoice=false`) need no speech provider at all. | **Done** |
+| **End-of-turn detection** | **Silero VAD** (MIT) | LiveKit multilingual turn-detector model (LiveKit Model License, not OSI-approved) | `TURN_DETECTOR=off` (default) or `multilingual` in the voice agent | **Done** |
+| **Object storage** | **Azurite** (MIT), deployed by the production stack in `deploy/` | Azure Blob Storage | Storage connection string | **Done.** A native filesystem or S3-compatible backend (MinIO, Garage) is planned. |
+| **Real-time voice transport** | **LiveKit server** (Apache-2.0) with **Redis 7.2** or **Valkey** (BSD-3-Clause) | — | — | **Done** |
+| **Identity provider** | **GOB-ID** (Apache-2.0), behind the `IAuthProvider` interface | — | `Auth` settings | **Done.** A generic OpenID Connect provider (Keycloak, Authentik) is planned. |
+| **Frontend UI components** | `@public-intelligence/ui-core` (Apache-2.0), published on the public npm registry | — | — | **Done** |
+| **Web scraping** | **Playwright** (Apache-2.0) with Chromium | — | — | **Done** |
 
-## 2. Supporting Open Models Without Native Function Calling
+## 2. Open Models Without Native Function Calling
 
-In Bot Factory, knowledge-base search is implemented as a tool (`KbSearchToolHandler`). Some open-weight language models do not support native tool/function calling reliably. To ensure open-model independence without sacrificing grounding accuracy:
+In Bot Factory, knowledge-base search is implemented as a tool (`KbSearchToolHandler`). Some open-weight language models do not support native tool calling reliably. For those models:
 
-- **Planned fallback (retrieve-before-generate):** When an assistant is configured with a model that lacks native function calling, the backend will run knowledge-base retrieval before generation and inject the retrieved chunks directly into the prompt, preserving the deterministic `GroundingGate` verification on figures, phone numbers, and links.
-- **Existing reusable components:** Bot Factory already includes `WrittenToolCall` (parses text-formatted tool calls), `ToolInstructionPrompt`, and `ToolArgumentValidator` (JSON Schema validation).
-- **Institutional REST tools:** External REST tool integrations will be documented as requiring a model with native function-calling support (or compatible structured-output support).
+- **Retrieve-before-generate:** when the configured model does not support tool calling, the backend runs knowledge-base retrieval before generation and injects the retrieved passages into the prompt. The deterministic `GroundingGate` still verifies figures, phone numbers, emails and links against the sources.
+- **Reusable components:** `WrittenToolCall` (parses text-formatted tool calls), `ToolInstructionPrompt` and `ToolArgumentValidator` (JSON Schema validation).
+- **Institutional REST tools** require a model with native tool calling or compatible structured output.
 
-## 3. Planned Open-Stack Demonstration
+## 3. Open-Stack Configuration
 
-To demonstrate full platform independence for DPGA review, CPI plans to publish:
+[`docker-compose.open.yml`](../docker-compose.open.yml) runs the whole platform with open components only:
 
-1. A reproducible open-stack compose configuration (`docker-compose.open.yml`) running Bot Factory in text-only mode with an open-weight LLM (**Apertus** via the OpenAI-compatible Public AI Inference Utility, with self-hosted **vLLM** as a second phase), open embeddings, PostgreSQL + pgvector, and Azurite/S3 storage; and
-2. A recorded demonstration of a live assistant operating end-to-end without proprietary AI or database services.
+- PostgreSQL 17 with pgvector;
+- Azurite for object storage;
+- LiveKit server with Valkey;
+- a self-hosted OpenAI-compatible speech server (faster-whisper and Kokoro);
+- an OpenAI-compatible language and embedding endpoint: the Public AI Inference Utility (Apertus) or a local Ollama or vLLM service.
+
+```bash
+cp deploy/bot_factory/.env.example .env      # then set the open-model endpoint and keys
+docker compose -f docker-compose.open.yml up -d
+```
+
+A recorded demonstration of an assistant running end to end on this stack, without proprietary AI, speech or database services, is linked from the [evidence page](https://publicintelligence.ai/bot-factory/dpg).
+
+## 4. Safety Filtering With Open Models
+
+Commercial providers apply their own safety filters to inputs and outputs. Open-weight models served by the institution do not necessarily include them. In both cases, Bot Factory's own controls apply: curated knowledge bases, required grounding, allowed origins, rate limits and the [Content Policy](../CONTENT_POLICY.md). Institutions that use open models should choose models with safety alignment and review the conversation history regularly.

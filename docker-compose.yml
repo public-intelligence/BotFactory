@@ -14,7 +14,7 @@ x-lk-secret: &lk-secret "secretsecretsecretsecretsecretsecret"
 
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     restart: unless-stopped
 
   livekit:
