@@ -1,7 +1,7 @@
 # Bot Factory Privacy Policy (Software)
 
 **Effective date:** 2026-11-25
-**Last updated:** 2026-11-25
+**Last updated:** 2026-12-15
 **Published by:** Center for Public Intelligence (CPI), Santo Domingo, Dominican Republic
 
 ## 1. Scope
@@ -22,7 +22,7 @@ Responsibility for personal data depends on how Bot Factory is deployed:
 Depending on how an institution configures its assistants, Bot Factory processes the following categories of data (the complete technical mapping is maintained in [`docs/DATA_INVENTORY.md`](docs/DATA_INVENTORY.md)):
 
 1. **Conversation content (text and voice transcripts):** Messages submitted by visitors and the assistant's replies are stored in the deployment's database (`Message` table) so conversations can continue across turns and authorized institutional staff can review and improve assistant quality. Visitors may voluntarily type or speak personal information; institutions should advise visitors not to share sensitive personal data unless strictly required for the service.
-2. **Voice audio (real-time processing only):** For voice-enabled assistants, live audio streams over WebRTC (via LiveKit) and is transmitted to the speech-to-text and text-to-speech provider configured by the institution (ElevenLabs by default). **Bot Factory does not record or store audio files**; only the resulting text transcripts are stored in the database. Audio handling by the external speech provider is governed by that provider's terms and data-processing commitments.
+2. **Voice audio (real-time processing only):** For voice-enabled assistants, live audio streams over WebRTC (via LiveKit) and is transmitted to the speech-to-text and text-to-speech service configured by the institution (a self-hosted open speech server or ElevenLabs). **Bot Factory does not record or store audio files**; only the resulting text transcripts are stored in the database. Audio handling by the external speech provider is governed by that provider's terms and data-processing commitments.
 3. **Administrator and operator identifiers:** Identifiers of authorized personnel who sign in to manage assistants (issued by the configured identity provider, GOB-ID by default) are stored in server-side session records (`Session`), conversation ownership records (`Conversation.UserId`), and audit logs (`AuditLog`) for access control and accountability.
 4. **Anonymous visitor session identifiers and IP addresses:**
    - Public visitors receive a short-lived, stateless signed session token (15 minutes by default) scoped solely to their active conversation.
@@ -56,14 +56,14 @@ Each deploying institution is responsible for establishing and documenting the a
 
 ## 6. Third-Party Sub-Processors and International Data Transfers
 
-When an institution configures external AI or speech providers, message text and/or live voice audio are transmitted to those providers to generate responses:
+Each institution chooses its language, embedding and speech providers. When it configures **external** providers, message text and/or live voice audio are transmitted to those providers to generate responses:
 
-- **Language model and embeddings:** Google Gemini API (default provider in the current release).
-- **Speech-to-text and text-to-speech (optional, voice bots only):** ElevenLabs (default voice provider in the current release).
+- **Language model and embeddings:** an OpenAI-compatible endpoint chosen by the institution (for example the Public AI Inference Utility) or the Google Gemini API.
+- **Speech-to-text and text-to-speech (optional, voice bots only):** ElevenLabs, when the institution selects it.
 
 These third-party providers may process data outside the Dominican Republic, Costa Rica, or the deploying institution's country. Before enabling external providers, each deploying institution must review the provider's data-processing terms (including zero-data-retention or non-training commitments for API traffic) and ensure compliance with applicable cross-border data-transfer rules.
 
-Institutions that require full data residency or wish to avoid third-party transfers may disable voice features (running text-only assistants) and, once open-model support is deployed (see [`docs/PLATFORM_INDEPENDENCE.md`](docs/PLATFORM_INDEPENDENCE.md)), connect Bot Factory to self-hosted open-weight models.
+Institutions that require full data residency or wish to avoid third-party transfers can run Bot Factory entirely on their own infrastructure, with self-hosted open-weight language and embedding models and a self-hosted speech server (see [`docs/PLATFORM_INDEPENDENCE.md`](docs/PLATFORM_INDEPENDENCE.md)). In that configuration, no conversation content leaves the institution's infrastructure.
 
 ## 7. Data Retention and Deletion
 

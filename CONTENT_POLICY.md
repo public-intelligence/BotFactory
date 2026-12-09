@@ -1,7 +1,7 @@
 # Bot Factory Content Policy
 
 **Effective date:** 2026-11-25
-**Last updated:** 2026-11-25
+**Last updated:** 2026-12-15
 **Published by:** Center for Public Intelligence (CPI)
 
 ## 1. Scope
@@ -33,7 +33,7 @@ Bot Factory combines institutional governance with technical controls to prevent
 
 - **Curated institutional knowledge bases:** Only authorized users with the `kb:update` permission can upload `.txt` files or add web-page URLs. Institutions can inspect, refresh, and audit their indexed sources from the admin panel.
 - **Required-grounding mode (`GroundingGate`):** Institutions can enable required-grounding mode on any assistant. In this mode, the assistant must consult approved knowledge-base sources before answering, and a deterministic verification gate strips unverified figures, monetary amounts, phone numbers, email addresses, and URLs that do not appear in the consulted sources or knowledge base.
-- **Safety filtering on inputs and outputs:** When using the default language-model provider (Google Gemini), the provider's safety filters block prohibited requests and harmful outputs, and Bot Factory logs each refusal (`llm_no_answer` / `GeminiSafety`) for institutional review.
+- **Safety filtering on inputs and outputs:** When the institution uses a provider with its own safety filters (such as Google Gemini), those filters block prohibited requests and harmful outputs, and Bot Factory logs each refusal (`llm_no_answer`) for institutional review. When the institution uses a self-hosted open-weight model, it should choose a model with safety alignment; Bot Factory's own controls (curated knowledge, required grounding, allowed origins and rate limits) apply with any model.
 - **AI transparency:** Published assistants identify themselves as automated AI assistants in their greeting and interface.
 
 ## 5. Reporting Inappropriate or Illegal Content

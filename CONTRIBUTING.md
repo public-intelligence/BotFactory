@@ -10,14 +10,12 @@ Thank you for your interest in contributing to **Bot Factory**. Bot Factory is m
 
 ## Development Setup
 
-See the [README](README.md) for full prerequisites (.NET 10 SDK, Node.js 22, Docker, and optionally Python 3.11+ with `uv` for the voice agent).
-
-The frontend installs `@public-intelligence/ui-core` from GitHub Packages; export a GitHub token with `read:packages` as `NPM_TOKEN` (or place it in a git-ignored `.env` file at the repository root).
+See [Getting started](README.md#getting-started) in the README for the prerequisites and every dependency with its version (.NET 10 SDK, Node.js 22, Docker, and optionally Python 3.12 with `uv` for the voice agent). Every package installs from public registries; no private credentials are needed.
 
 Start the local stack using the `Makefile`:
 
 ```bash
-make infra        # Start SQL Server, Azurite, Redis, and LiveKit in Docker
+make infra        # Start PostgreSQL with pgvector, Azurite, Redis, and LiveKit in Docker
 make setup        # Restore backend packages and install frontend dependencies
 make backend      # Run the .NET 10 API on http://localhost:5000
 make frontend     # Run the Angular 21 app on http://localhost:4200
@@ -73,6 +71,6 @@ Core CPI contributors and employees also execute a written rights assignment / c
 
 Every pull request is reviewed by a project maintainer before merging into `development`.
 
-- **Maintainers:** Rainier Mallol and José Cid
+- **Maintainers:** Rainier Mallol and José Cid (see [MAINTAINERS.md](MAINTAINERS.md))
 - **Expected response time:** We aim to provide an initial review or triage response within **30 days**.
 - **General inquiries:** Melissa Muñoz (`melissa@publicintelligence.ai`)
